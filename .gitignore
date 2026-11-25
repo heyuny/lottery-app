@@ -1,0 +1,10 @@
+# 密钥文件：用环境变量替代，别提交
+config.json
+
+# 本地数据库（线上走 Supabase）
+predictions.db
+
+# 临时脚本
+_*
+__pycache__/
+*.pyc

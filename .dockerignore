@@ -1,0 +1,11 @@
+# 密钥与本地数据，不进镜像
+config.json
+predictions.db
+
+# 开发杂物
+*.md
+_*
+node_modules
+.git
+__pycache__
+*.pyc

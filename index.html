@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>彩票分析工作台 · 福彩3D / 快乐8</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-game="fc3d">
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" id="logo">3D</span>
+    <div class="brand-text">
+      <h1>彩票分析工作台</h1>
+      <p id="meta">正在加载数据…</p>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-game="fc3d">福彩 3D</button>
+    <button class="tab" data-game="kl8">快乐 8</button>
+  </nav>
+  <div class="actions">
+    <span id="storeTag" class="tag" title="预测记录存储位置">…</span>
+    <span id="sourceTag" class="tag">—</span>
+    <button id="refreshBtn" class="btn primary">刷新数据</button>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- 控制区 -->
+  <section class="panel controls">
+    <div class="ctrl-group">
+      <label>分析窗口</label>
+      <select id="windowSel">
+        <option value="100">近 100 期</option>
+        <option value="200" selected>近 200 期</option>
+        <option value="300">近 300 期</option>
+        <option value="0">全部</option>
+      </select>
+    </div>
+    <div class="ctrl-group">
+      <label>结构窗口</label>
+      <select id="structSel">
+        <option value="10">近 10 期</option>
+        <option value="15" selected>近 15 期</option>
+        <option value="30">近 30 期</option>
+      </select>
+    </div>
+    <div class="ctrl-group">
+      <label>冷热标签 <span class="lbl-tag">仅配色</span></label>
+      <div class="inline">
+        热 ≤ <input id="hotIn" type="number" min="0" max="12" value="2">
+        温 ≤ <input id="warmIn" type="number" min="1" max="20" value="6">
+      </div>
+    </div>
+    <div class="ctrl-group grow">
+      <label>权重（自动归一化）</label>
+      <div class="weights" id="weights"></div>
+    </div>
+    <div class="ctrl-group">
+      <button id="resetBtn" class="btn ghost">恢复默认</button>
+    </div>
+  </section>
+
+  <!-- ================= 福彩 3D ================= -->
+  <div id="view-fc3d" class="view">
+    <section class="panel settle-panel">
+      <div class="panel-head">
+        <h2>上期结算</h2>
+        <span class="hint" id="settleMeta3d"></span>
+      </div>
+      <div id="settle3d"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>累计盈亏曲线</h2>
+        <div class="seg">
+          <button id="plReal3d" class="on" data-mode="real">真实记录</button>
+          <button id="plBt3d" data-mode="bt">回测 60 期</button>
+        </div>
+      </div>
+      <div id="plBox3d"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>推理过程</h2>
+        <span class="hint" id="reasonMeta3d"></span>
+      </div>
+      <div class="reason" id="reason3d"></div>
+      <p class="disclaimer">AI 预测数据仅供参考，不构成任何投注建议。彩票每期开奖相互独立，任何方法都无法提高中奖概率，请理性购彩。</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>推荐组合</h2>
+        <div class="head-tools">
+          <span class="hint">点击卡片复制</span>
+          <button class="btn primary sm" id="predict3d">开始预测</button>
+        </div>
+      </div>
+      <div class="rec-grid" id="recGrid3d"></div>
+      <p class="rec-foot" id="recFoot3d"></p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>定位分析 · 百 / 十 / 个</h2>
+        <span class="hint" id="posMeta3d"></span>
+      </div>
+      <div class="pos-grid">
+        <div class="pos-card" id="posCard0"></div>
+        <div class="pos-card" id="posCard1"></div>
+        <div class="pos-card" id="posCard2"></div>
+      </div>
+      <div class="pos-sum" id="posSum"></div>
+      <p class="disclaimer">AI 预测数据仅供参考，不构成任何投注建议。定位分析只是对每一位历史开奖的描述性统计，位置之间相互独立，不会提高命中概率。</p>
+    </section>
+
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><h2>属性占比</h2><span class="hint">理论 奇50% / 大50% / 各路33%</span></div>
+        <div id="attrBox3d" class="attr-box"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>近 10 期开奖</h2></div>
+        <div id="recent3d" class="recent"></div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head"><h2>号码状态与评分</h2><span class="hint" id="tableHint3d"></span></div>
+      <div class="table-scroll">
+        <table class="score-table">
+          <thead>
+            <tr><th>排名</th><th>号码</th><th>012路</th><th>大小</th><th>奇偶</th>
+              <th>近5</th><th>近10</th><th>窗口</th><th>遗漏</th><th>冷热</th><th>评分</th></tr>
+          </thead>
+          <tbody id="scoreBody3d"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================= 快乐 8 ================= -->
+  <div id="view-kl8" class="view" hidden>
+    <section class="panel settle-panel">
+      <div class="panel-head">
+        <h2>上期结算</h2>
+        <span class="hint" id="settleMetaKl8"></span>
+      </div>
+      <div id="settleKl8"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>累计盈亏曲线</h2>
+        <div class="seg">
+          <button id="plRealKl8" class="on" data-mode="real">真实记录</button>
+          <button id="plBtKl8" data-mode="bt">回测 60 期</button>
+        </div>
+      </div>
+      <div id="plBoxKl8"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>推理过程</h2>
+        <span class="hint" id="reasonMetaKl8"></span>
+      </div>
+      <div class="reason" id="reasonKl8"></div>
+      <p class="disclaimer">AI 预测数据仅供参考，不构成任何投注建议。彩票每期开奖相互独立，任何方法都无法提高中奖概率，请理性购彩。</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>推荐组合</h2>
+        <div class="head-tools">
+          <span class="hint">点击卡片复制</span>
+          <button class="btn primary sm" id="predictKl8">开始预测</button>
+        </div>
+      </div>
+      <div class="rec-grid" id="recGridKl8"></div>
+      <p class="rec-foot" id="recFootKl8"></p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>号码全图（01–80）</h2>
+        <span class="hint">
+          <span class="lg hot">热</span><span class="lg warm">温</span><span class="lg cold">冷</span>
+          · 格内小字为当前遗漏
+        </span>
+      </div>
+      <div class="matrix" id="matrix"></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><h2>属性占比</h2><span class="hint">理论 奇50% / 大50% / 每路33%</span></div>
+        <div id="attrBoxKl8" class="attr-box"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>区间分布</h2><span class="hint">近 10 期每期平均，均值线 2.5</span></div>
+        <div id="zoneBox" class="bars"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ================= 历史预测准度 ================= -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>历史预测准度</h2>
+      <div class="head-tools">
+        <select id="playSel" class="mini"></select>
+      </div>
+    </div>
+
+    <div class="stat-grid" id="statGrid"></div>
+
+    <div class="chart-head">
+      <span class="chart-title" id="trendTitle">命中走势</span>
+      <span class="hint" id="trendHint"></span>
+    </div>
+    <div class="trend-box" id="trendBox"></div>
+
+    <div class="grid-2 mt14">
+      <div class="table-scroll">
+        <table class="score-table">
+          <thead><tr><th>玩法</th><th>期数</th><th>平均命中</th><th>全中</th><th>命中率</th><th>最好</th></tr></thead>
+          <tbody id="playStatBody"></tbody>
+        </table>
+      </div>
+      <div class="table-scroll">
+        <table class="score-table">
+          <thead><tr><th>期号</th><th>命中</th><th>结果</th><th>预测</th><th>开奖</th></tr></thead>
+          <tbody id="detailBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <p class="note" id="historyNote"></p>
+  </section>
+
+  <footer class="foot">
+    数据来源：中国福利彩票官网 · 预测仅供统计参考，不构成中奖保证
+  </footer>
+</div>
+
+<div id="toast"></div>
+
+<script src="core3d.js"></script>
+<script src="corekl8.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

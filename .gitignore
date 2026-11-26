@@ -8,3 +8,6 @@ predictions.db
 _*
 __pycache__/
 *.pyc
+
+# Cloudflare 客户端（50MB+，不该进仓库）
+cloudflared.exe

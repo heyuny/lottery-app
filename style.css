@@ -285,6 +285,7 @@ input[type="range"]::-moz-range-thumb {
 .stat-card.hl .sc-value { color: var(--brand); }
 
 .note { margin: 12px 0 0; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.variance-note { display: block; margin-top: 6px; padding: 8px 10px; border-left: 2px solid #b9b2c6; background: rgba(120,110,140,.06); border-radius: 0 6px 6px 0; color: #6f6879; }
 .foot { text-align: center; font-size: 12px; color: #a5a0ae; padding: 8px 0 0; }
 
 /* ---------------- 盈亏曲线 ---------------- */

@@ -22,7 +22,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from db import Store, StoreError, OPENER_INSECURE
+from db import Store, StoreError, OPENER, OPENER_INSECURE
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 
@@ -72,6 +72,11 @@ def read_file_cache(path):
         return []
 
 
+def _get_json(req, opener):
+    with opener.open(req, timeout=45) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
 def fetch_upstream(game, n):
     cfg = GAMES[game]
     req = urllib.request.Request(API.format(name=cfg["api"], n=n), headers={
@@ -79,8 +84,11 @@ def fetch_upstream(game, n):
         "Referer": cfg["referer"],
         "Accept": "application/json, text/javascript, */*; q=0.01",
     })
-    with OPENER_INSECURE.open(req, timeout=45) as r:
-        payload = json.loads(r.read().decode("utf-8"))
+    # 先按正常证书校验拉一次；cwl.gov.cn 的链偶尔不全，失败再降级
+    try:
+        payload = _get_json(req, OPENER)
+    except Exception:
+        payload = _get_json(req, OPENER_INSECURE)
     rows = []
     for x in payload.get("result", []):
         nums = [int(t) for t in x["red"].split(",") if t.strip()]
@@ -256,6 +264,24 @@ def free_port(start):
     return 0
 
 
+def lan_ips():
+    """列出本机对外可用的 IPv4（用来告诉手机该访问哪个地址）"""
+    ips = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))          # 不实际发包，只让系统选出出口网卡
+        ips.add(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except Exception:
+        pass
+    return sorted(i for i in ips if not i.startswith("127.") and not i.startswith("169.254."))
+
+
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     if not port:
@@ -275,6 +301,10 @@ def main():
         host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
     httpd = http.server.ThreadingHTTPServer((host, port), Handler)
     print(f"彩票分析工作台已启动： http://{host}:{port}")
+    if host in ("0.0.0.0", "::"):
+        print(f"  本机   http://127.0.0.1:{port}")
+        for ip in lan_ips():
+            print(f"  手机   http://{ip}:{port}   (需连同一个 WiFi)")
     print("按 Ctrl+C 停止")
     try:
         httpd.serve_forever()

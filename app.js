@@ -9,6 +9,41 @@ const zoneOf = (n) => Math.floor((n - 1) / 10);
 
 const DEF_W = { fLong: 25, f10: 15, f5: 15, omit: 20, struct: 25 };
 
+/* ---------- 双算法并行（3D）----------
+ * 两套权重同时跑，分别入库，看谁更容易命中。
+ * 存储键是 (game, play, issue)，所以把算法名编码进 play：k6@hot / k6@cold。
+ * 这样不用改表结构、不用动 Supabase。
+ *   hot  = 只看近 10 期频次（追热）：380期回测 13.95%，四段 12.6/16.8/14.7/11.6
+ *   cold = 冷号反向 + 遗漏回补    ：240期回测 14.58%，同期对照 
+ * 两者 z 值均 < 1.96，统计上都不显著，只能靠真实记录慢慢比。
+ * --------------------------------------------------- */
+const ALGOS = {
+  hot: {
+    key: 'hot',
+    name: '追热',
+    desc: '只看近 10 期频次',
+    win: 15,
+    weights: { fLong: 0, f10: 100, f5: 0, omit: 0, struct: 0 },
+  },
+  cold: {
+    key: 'cold',
+    name: '冷号',
+    desc: '冷号反向 + 遗漏回补',
+    win: 200,
+    weights: { fLong: -50, f10: 0, f5: 0, omit: 100, struct: 0 },
+  },
+};
+const ALGO_KEYS = Object.keys(ALGOS);
+// 老数据没有 @ 标记，它们的权重并不是 ALGOS.hot，不能混进任何一套算法的战绩里
+const isTagged = (play) => String(play).indexOf('@') >= 0;
+const algoOf = (play) => {
+  const s = String(play);
+  const i = s.indexOf('@');
+  return i < 0 ? 'legacy' : s.slice(i + 1);
+};
+const basePlay = (play) => String(play).split('@')[0];
+const playId = (k, algo) => `k${k}@${algo}`;
+
 // 每个游戏可选的分析窗口（0 = 全部）
 const WIN_OPTS = { fc3d: [100, 200, 300, 0], kl8: [15, 30, 50, 0] };
 const WIN_DEF = { fc3d: 200, kl8: 50 };
@@ -168,12 +203,22 @@ function renderHeader() {
 function renderWeights() {
   const g = GS();
   const box = $('weights');
-  if (!box.children.length) {
-    box.innerHTML = WEIGHT_DEFS.map((it) => `
+  // 3D 的「长周期频次」默认取负值（冷号加分），滑块必须能表达负范围
+  const negOk = state.game === 'fc3d';
+  const rangeOf = (key) => (negOk && key === 'fLong'
+    ? { min: -100, max: 60 }
+    : { min: 0, max: 60 });
+  const sig = state.game + ':' + (negOk ? 'n' : 'p');
+  if (box.dataset.sig !== sig) {
+    box.dataset.sig = sig;
+    box.innerHTML = WEIGHT_DEFS.map((it) => {
+      const r = rangeOf(it.key);
+      return `
       <div class="wrow">
         <div class="top"><span>${it.name}</span><b data-w="${it.key}">0%</b></div>
-        <input type="range" min="0" max="60" step="1" value="${g.weights[it.key]}" data-key="${it.key}">
-      </div>`).join('');
+        <input type="range" min="${r.min}" max="${r.max}" step="1" value="${g.weights[it.key]}" data-key="${it.key}">
+      </div>`;
+    }).join('');
     box.querySelectorAll('input[type="range"]').forEach((inp) => {
       inp.addEventListener('input', (e) => {
         state.g[state.game].weights[e.target.dataset.key] = Number(e.target.value);
@@ -245,11 +290,14 @@ function settleLast(game) {
     // 完全没有历史记录时，用最新一期开奖前的数据重算一遍（回放，不写库）
     const pre = seqAll(game).slice(0, draws.length - 1);
     const w = state.g[game].window;
-    rows = buildPredictions(game, w > 0 ? pre.slice(-w) : pre, String(latest.issue), 'replay');
+    rows = buildAllPredictions(game, w > 0 ? pre.slice(-w) : pre, String(latest.issue), 'replay');
     mode = 'replay';
   }
   const issue = String(draw.issue);
-  rows.sort((a, b) => ks.indexOf(Number(a.play.slice(1))) - ks.indexOf(Number(b.play.slice(1))));
+  rows.sort((a, b) => {
+    const dk = ks.indexOf(kOf(a.play)) - ks.indexOf(kOf(b.play));
+    return dk || (algoOf(a.play) > algoOf(b.play) ? 1 : algoOf(a.play) < algoOf(b.play) ? -1 : 0);
+  });
 
   // 定位推荐不入库，这里用该期开奖前的数据回放一遍做对照
   let posTops = null;
@@ -282,13 +330,13 @@ function settleRows(game, s) {
     const dr = s.draw.d;
     const distinct = dr[0] !== dr[1] && dr[1] !== dr[2] && dr[0] !== dr[2];
     for (const r of s.rows) {
-      const k = Number(r.play.slice(1));
+      const k = kOf(r.play);
       const pool = new Set(r.numbers);
       const hit = dr.filter((x) => pool.has(x)).length;
       const covered = dr.every((x) => pool.has(x));
       const bets = D3.comb(k, 3);
       out.push({
-        r, k, bets, cost: bets * 2, hit, cap: 3,
+        r, k, bets, cost: bets * 2, hit, cap: 3, algo: algoOf(r.play),
         win: distinct && covered ? P3D_ZUXUAN6 : 0,
         note: distinct ? '' : '组三形态，组选6不覆盖',
       });
@@ -296,10 +344,10 @@ function settleRows(game, s) {
   } else {
     const set = new Set(s.draw.n);
     for (const r of s.rows) {
-      const k = Number(r.play.slice(1));
+      const k = kOf(r.play);
       const hit = r.numbers.filter((n) => set.has(n)).length;
       out.push({
-        r, k, bets: 1, cost: 2, hit, cap: k, note: '',
+        r, k, bets: 1, cost: 2, hit, cap: k, note: '', algo: algoOf(r.play),
         win: (K8.PRIZE[k] && K8.PRIZE[k][hit]) || 0,
       });
     }
@@ -327,6 +375,35 @@ function cumulative(game) {
   return { n: issues.length, cost, win };
 }
 
+// 两套算法各自的累计战绩（只算已开奖、有真实记录的期数）
+function algoTotals(game) {
+  if (game !== 'fc3d') return null;
+  const map = {};
+  state.draws[game].forEach((d) => { map[String(d.issue)] = d; });
+  const out = {};
+  ALGO_KEYS.forEach((a) => { out[a] = { n: 0, cost: 0, win: 0, hit: 0, full: 0, issues: new Set() }; });
+  state.preds.forEach((p) => {
+    if (p.game !== game || p.source === 'backfill') return;
+    const d = map[p.issue];
+    if (!d) return;
+    if (!isTagged(p.play)) return;          // 无算法标记的老记录不计入任何一方
+    const a = algoOf(p.play);
+    if (!out[a]) return;
+    const rows = settleRows(game, { draw: d, rows: [p] });
+    rows.forEach((x) => {
+      out[a].n++;
+      out[a].cost += x.cost;
+      out[a].win += x.win;
+      out[a].hit += x.hit;
+      if (x.hit === x.cap) out[a].full++;
+      if (x.hit === x.cap - 1) out[a].near = (out[a].near || 0) + 1;
+      out[a].issues.add(p.issue);
+    });
+  });
+  ALGO_KEYS.forEach((a) => { out[a].issueCount = out[a].issues.size; delete out[a].issues; });
+  return out;
+}
+
 function renderSettle(game) {
   const box = $(settleId(game));
   const meta = $('settleMeta' + (game === 'fc3d' ? '3d' : 'Kl8'));
@@ -337,6 +414,12 @@ function renderSettle(game) {
     return;
   }
   const rows = settleRows(game, s);
+  const isDual = game === 'fc3d' && rows.some((x) => isTagged(x.r.play));
+  const algoUsed = isDual ? ALGO_KEYS : [null];
+  const groups = algoUsed.map((a) => ({
+    algo: a,
+    list: a ? rows.filter((x) => x.algo === a) : rows.filter((x) => !isTagged(x.r.play)),
+  })).filter((g) => g.list.length);
   const cost = rows.reduce((a, x) => a + x.cost, 0);
   const win = rows.reduce((a, x) => a + x.win, 0);
   const profit = win - cost;
@@ -351,7 +434,7 @@ function renderSettle(game) {
   meta.textContent = (s.mode === 'live' ? '真实记录' : '回放（用开奖前数据重算）')
     + (s.gap > 0 ? ` · 距今 ${s.gap} 期（最新 ${s.latestIssue}）` : '');
 
-  const body = rows.map((x) => {
+  const rowHtml = (x) => {
     const pf = x.win - x.cost;
     const nums = x.r.numbers.map((n) => (game === 'kl8' ? String(n).padStart(2, '0') : n))
       .join(game === 'kl8' ? ' ' : '');
@@ -364,7 +447,65 @@ function renderSettle(game) {
       <td>${x.win ? `<b class="win">${x.win}</b>` : '—'}</td>
       <td class="${pf > 0 ? 'win' : pf < 0 ? 'loss' : ''}">${pf > 0 ? '+' + pf : pf}</td>
     </tr>`;
+  };
+
+  const body = groups.map((g) => {
+    const gc = g.list.reduce((a, x) => a + x.cost, 0);
+    const gw = g.list.reduce((a, x) => a + x.win, 0);
+    const gp = gw - gc;
+    const head = g.algo ? `<tr class="algo-row"><td colspan="7">
+        <b>${ALGOS[g.algo].name}</b> <span class="algo-desc">${ALGOS[g.algo].desc}</span>
+        <span class="algo-sum">投入 ${gc} · 中奖 ${gw} · 盈亏 <b class="${gp > 0 ? 'win' : gp < 0 ? 'loss' : ''}">${gp > 0 ? '+' + gp : gp}</b></span>
+      </td></tr>` : '';
+    return head + g.list.map(rowHtml).join('');
   }).join('');
+
+  // 两套算法谁赢
+  let dualNote = '';
+  if (isDual && groups.length === 2) {
+    const stat = groups.map((g) => {
+      const gc = g.list.reduce((a, x) => a + x.cost, 0);
+      const gw = g.list.reduce((a, x) => a + x.win, 0);
+      const hit = g.list.reduce((a, x) => a + x.hit, 0);
+      return { algo: g.algo, profit: gw - gc, hit, win: gw };
+    });
+    const best = stat.slice().sort((a, b) => (b.profit - a.profit) || (b.hit - a.hit))[0];
+    dualNote = `<div class="dual-note">本期：<b>${ALGOS[best.algo].name}</b> 胜出`
+      + stat.map((x) => ` · ${ALGOS[x.algo].name} 命中 ${x.hit} 个/盈亏 ${x.profit > 0 ? '+' + x.profit : x.profit}`).join('')
+      + '</div>';
+  }
+
+  // 累计对比表（哪套算法更容易命中，看这里）
+  let dualTotal = '';
+  if (game === 'fc3d') {
+    const tot = algoTotals(game);
+    const any = ALGO_KEYS.some((a) => tot[a].issueCount > 0);
+    if (any) {
+      const order = ALGO_KEYS.slice().sort((a, b) => (tot[b].win - tot[b].cost) - (tot[a].win - tot[a].cost));
+      dualTotal = `<div class="dual-total">
+        <div class="dt-title">两套算法累计对比 <span>（同一天同一期，各买各的）</span></div>
+        <table class="dual-table">
+          <thead><tr>
+            <th>算法</th><th>期数</th><th>投入</th><th>中奖</th><th>盈亏</th><th>总命中</th><th>差一个就全中</th>
+          </tr></thead>
+          <tbody>${order.map((a) => {
+            const t = tot[a];
+            const pf = t.win - t.cost;
+            return `<tr>
+              <td><b>${ALGOS[a].name}</b><div class="dt-desc">${ALGOS[a].desc}</div></td>
+              <td>${t.issueCount}</td>
+              <td>${t.cost}</td>
+              <td>${t.win}</td>
+              <td class="${pf > 0 ? 'win' : pf < 0 ? 'loss' : ''}">${pf > 0 ? '+' + pf : pf}</td>
+              <td>${t.hit}</td>
+              <td>${t.near || 0}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+        <div class="dt-hint">期数太少时任何差距都可能是运气，至少要看 20 期以上再下结论。</div>
+      </div>`;
+    }
+  }
 
   const zusan = game === 'fc3d' && rows.some((x) => x.note);
   box.innerHTML = `
@@ -380,12 +521,14 @@ function renderSettle(game) {
         <tbody>${body}</tbody>
       </table>
     </div>
+    ${dualNote}
     <div class="settle-sum">
       <div><span>合计投入</span><b>${cost} 元</b></div>
       <div><span>合计中奖</span><b class="${win ? 'win' : ''}">${win} 元</b></div>
       <div><span>本期盈亏</span><b class="${profit > 0 ? 'win' : profit < 0 ? 'loss' : ''}">${profit > 0 ? '+' + profit : profit} 元</b></div>
       ${cum ? `<div><span>累计（${cum.n} 期真实记录）</span><b class="${cum.win - cum.cost > 0 ? 'win' : cum.win - cum.cost < 0 ? 'loss' : ''}">${cum.win - cum.cost > 0 ? '+' + (cum.win - cum.cost) : cum.win - cum.cost} 元</b></div>` : ''}
     </div>
+    ${dualTotal}
     ${pr ? `
     <div class="pos-replay">
       <div class="pr-title">定位回放 · 每位前 3 名 <span>（直选单式 1 注 2 元 + 直选复式 27 注 54 元）</span></div>
@@ -811,6 +954,49 @@ function renderPositions3d() {
 }
 
 /* ========================= 3D 视图 ========================= */
+
+// 两套算法的当前推荐（各自用自己的窗口和权重，互不影响）
+function dualRecs3d() {
+  const seq = seqAll('fc3d');
+  const out = {};
+  for (const key of ALGO_KEYS) {
+    const A = ALGOS[key];
+    const cfg = {
+      weights: D3.normalize(A.weights),
+      structWin: state.g.fc3d.structWin,
+      hotMax: state.g.fc3d.hotMax,
+      warmMax: state.g.fc3d.warmMax,
+    };
+    const scored = D3.computeScores(seq.slice(-A.win), cfg);
+    out[key] = { order: scored.map((r) => r.d), scored };
+  }
+  return out;
+}
+
+function renderDual3d() {
+  const box = $('dualGrid3d');
+  if (!box) return;
+  const d = dualRecs3d();
+  box.innerHTML = ALGO_KEYS.map((key) => {
+    const A = ALGOS[key];
+    const order = d[key].order;
+    const chips = order.slice(0, 6).sort((a, b) => a - b);
+    const byNum = {};
+    d[key].scored.forEach((r) => { byNum[r.d] = r; });
+    return `<div class="dual-card">
+      <div class="dc-head"><b>${A.name}</b><span>${A.desc} · 近${A.win}期</span></div>
+      <div class="rc-chips">${chips.map((x) => `<span class="chip ${byNum[x].label}">${x}</span>`).join('')}</div>
+      <div class="dc-rows">
+        ${[5, 4, 3].map((k) => `<div><span>${k} 码</span><b class="mono">${order.slice(0, k).sort((a, b) => a - b).join(' ')}</b></div>`).join('')}
+      </div>
+      <div class="dc-foot" data-copy="${chips.join(' ')}">点击复制 6 码</div>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.dc-foot').forEach((el) => {
+    el.addEventListener('click', () => copyText(el.dataset.copy));
+  });
+}
+
 function render3D(scored) {
   const order = scored.map((r) => r.d);
   const byNum = {};
@@ -1002,23 +1188,43 @@ function bindRecCards(id) {
 
 /* ========================= 预测：生成与存储 ========================= */
 function kOf(play) {
-  return Number(String(play).replace('k', ''));
+  return Number(String(play).replace('k', '').split('@')[0]);
 }
 
-function buildPredictions(game, seq, issue, source) {
+// 按指定算法生成一副预测（不改动 state.g，避免污染用户手动调过的滑块）
+function buildPredictions(game, seq, issue, source, algo) {
   const core = GAMES[game].core;
-  const cfg = cfgFor(game);
-  const scored = core.computeScores(seq, cfg);
-  const order = scored.map(GAMES[game].num);
   const g = state.g[game];
+  let cfg;
+  let win = null;
+  if (algo && ALGOS[algo]) {
+    const A = ALGOS[algo];
+    cfg = { weights: core.normalize(A.weights), structWin: g.structWin, hotMax: g.hotMax, warmMax: g.warmMax };
+    win = A.win;
+  } else {
+    cfg = cfgFor(game);
+  }
+  const useSeq = win ? seq.slice(-win) : seq;
+  const scored = core.computeScores(useSeq, cfg);
+  const order = scored.map(GAMES[game].num);
   return GAMES[game].ks.map((k) => ({
     game,
-    play: 'k' + k,
+    play: algo ? playId(k, algo) : ('k' + k),
     issue: String(issue),
     numbers: game === 'kl8' ? K8.pick(order, k) : order.slice(0, k).sort((a, b) => a - b),
-    params: { weights: g.weights, structWin: g.structWin },
+    params: { weights: cfg.weights, structWin: g.structWin, algo: algo || 'custom', win: win || g.window },
     source,
   }));
+}
+
+// 3D 同时产出两套算法；快乐8 仍用当前权重
+function buildAllPredictions(game, seq, issue, source) {
+  if (game !== 'fc3d') return buildPredictions(game, seq, issue, source, null);
+  const out = [];
+  for (const key of ALGO_KEYS) {
+    out.push(...buildPredictions(game, seq, issue, source, key));
+  }
+  return out;
 }
 
 async function savePredictions(rows) {
@@ -1043,19 +1249,21 @@ async function recordLive(force, silent) {
   const game = state.game;
   if (!state.draws[game].length) return null;
   const issue = nextIssue(game);
-  const exists = state.preds.some((p) => p.game === game && p.issue === issue);
+  const need = game === 'fc3d' ? GAMES.fc3d.ks.length * ALGO_KEYS.length : GAMES[game].ks.length;
+  const have = state.preds.filter((p) => p.game === game && p.issue === issue).length;
+  const exists = have >= need;
   // 自动记录时当期已存在就跳过；手动点「开始预测」则覆盖（每期只保留一条）
   if (exists && !force) {
     if (!silent) toast(`${issue} 期已经预测过，点「开始预测」可覆盖`);
     return null;
   }
-  const list = buildPredictions(game, seqWindow(game), issue, 'live');
+  const list = buildAllPredictions(game, seqWindow(game), issue, 'live');
   try {
     await savePredictions(list);
     await loadPredictions();
     render();
     if (!silent) {
-      toast(`${exists ? '已覆盖' : '已记录'} ${issue} 期预测（${GAMES[game].name}）`, 2200);
+      toast(`${exists ? '已覆盖' : '已记录'} ${issue} 期预测（${GAMES[game].name}${game === 'fc3d' ? ' · 两套算法' : ''}）`, 2200);
     }
     return list;
   } catch (e) {
@@ -1155,11 +1363,11 @@ function renderHistory() {
   let pending = 0;
   mine.forEach((p) => {
     const d = drawMap[p.issue];
-    if (!d) { if (p.play === want) pending++; return; }
+    if (!d) { if (basePlay(p.play) === want) pending++; return; }
     settled.push({ ...p, hit: hitsOf(game, p.numbers, d), k: kOf(p.play), draw: d });
   });
 
-  const cur = settled.filter((s) => s.play === want);
+  const cur = settled.filter((s) => basePlay(s.play) === want);
   const k = kOf(want);
   // 3D 最多只能命中 3 个开奖数字，快乐8 上限就是选了几个
   const cap = game === 'fc3d' ? 3 : k;
@@ -1198,7 +1406,7 @@ function renderHistory() {
 
   // 命中走势（按时间正序）
   const chrono = settled
-    .filter((s) => s.play === want)
+    .filter((s) => basePlay(s.play) === want)
     .sort((a, b) => (a.issue > b.issue ? 1 : -1))
     .slice(-24);
   const expectHits = game === 'fc3d' ? 3 * (k / 10) : k * 0.25;
@@ -1275,7 +1483,7 @@ function render() {
   renderHeader();
   renderWeights();
   syncControls();
-  if (game === 'fc3d') render3D(scored); else renderKl8(scored);
+  if (game === 'fc3d') { render3D(scored); renderDual3d(); } else renderKl8(scored);
   renderSettle(game);
   renderPL(game);
   renderHistory();
@@ -1324,8 +1532,10 @@ async function boot(force) {
     const rows = state.draws[game];
     if (!rows.length) continue;
     const issue = nextIssue(game);
-    if (state.preds.some((p) => p.game === game && p.issue === issue)) continue;
-    const list = buildPredictions(game, seqWindow(game), issue, 'live');
+    const need = game === 'fc3d' ? GAMES.fc3d.ks.length * ALGO_KEYS.length : GAMES[game].ks.length;
+    const have = state.preds.filter((p) => p.game === game && p.issue === issue).length;
+    if (have >= need) continue;
+    const list = buildAllPredictions(game, seqWindow(game), issue, 'live');
     try {
       await savePredictions(list);
     } catch (e) {

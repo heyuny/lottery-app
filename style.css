@@ -288,6 +288,33 @@ input[type="range"]::-moz-range-thumb {
 .variance-note { display: block; margin-top: 6px; padding: 8px 10px; border-left: 2px solid #b9b2c6; background: rgba(120,110,140,.06); border-radius: 0 6px 6px 0; color: #6f6879; }
 .foot { text-align: center; font-size: 12px; color: #a5a0ae; padding: 8px 0 0; }
 
+/* ---------------- 双算法并行 ---------------- */
+.dual-head { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 10px; flex-wrap: wrap; }
+.dual-head h3 { margin: 0; font-size: 14px; }
+.dual-head .hint { font-size: 12px; color: var(--muted); }
+.dual-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.dual-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fff; }
+.dc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.dc-head b { font-size: 14px; }
+.dc-head span { font-size: 11px; color: var(--muted); }
+.dc-rows { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.dc-rows > div { display: flex; justify-content: space-between; font-size: 12px; }
+.dc-rows > div > span { color: var(--muted); }
+.dc-foot { margin-top: 10px; text-align: center; font-size: 11px; color: #8b8496; border: 1px dashed var(--line); border-radius: 6px; padding: 5px; cursor: pointer; }
+.dc-foot:hover { background: rgba(120,110,140,.06); }
+.algo-row td { background: rgba(120,110,140,.07); padding: 6px 8px; font-size: 12px; }
+.algo-desc { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.algo-sum { float: right; color: var(--muted); }
+.dual-note { margin-top: 8px; padding: 7px 10px; border-radius: 6px; background: rgba(80,140,110,.08); font-size: 12px; }
+.dual-total { margin-top: 14px; }
+.dt-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.dt-title span { font-weight: 400; font-size: 11px; color: var(--muted); }
+.dual-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dual-table th, .dual-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+.dual-table th { color: var(--muted); font-weight: 500; font-size: 11px; }
+.dt-desc { font-size: 10px; color: var(--muted); font-weight: 400; }
+.dt-hint { margin-top: 6px; font-size: 11px; color: var(--muted); }
+
 /* ---------------- 盈亏曲线 ---------------- */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button {

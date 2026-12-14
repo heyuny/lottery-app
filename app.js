@@ -1250,10 +1250,45 @@ function nextIssue(game) {
   return String(last + 1).padStart(6, '0');
 }
 
+/* 每期开奖时刻（本地时间）：
+ * 3D 每天 21:15，快乐8 每天 21:30。
+ * 官网数据通常滞后几分钟，所以过了开奖点就再也拿不到"开奖前的预测"了 ——
+ * 这时写进去的其实是开奖后补的票，会污染准度统计，必须拒绝。
+ */
+const DRAW_AT = { fc3d: [21, 15], kl8: [21, 30] };
+
+// 返回「下一期」的开奖时刻；拿不到日期就返回 null（视为可记录）
+function nextDrawAt(game) {
+  const rows = state.draws[game];
+  if (!rows.length) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rows[rows.length - 1].date || '');
+  if (!m) return null;
+  const [h, mm] = DRAW_AT[game];
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1, h, mm, 0, 0);
+}
+
+// 现在是否已经过了下一期的开奖时刻（过了就不许再记）
+function drawAlreadyPassed(game) {
+  const t = nextDrawAt(game);
+  return !!t && Date.now() >= t.getTime();
+}
+
+function fmtHM(d) {
+  return d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+}
+
 async function recordLive(force, silent) {
   const game = state.game;
   if (!state.draws[game].length) return null;
   const issue = nextIssue(game);
+  // 开奖时间已过 → 这一期已经开出，现在写进去就是「开奖后补的票」，
+  // 会污染历史准度统计，一律拒绝。
+  if (drawAlreadyPassed(game)) {
+    if (!silent) {
+      toast(`第 ${issue} 期已在 ${fmtHM(nextDrawAt(game))} 开奖，现在记录等于事后补票，已拒绝。等下一期开奖后再来。`, 3200);
+    }
+    return null;
+  }
   const need = game === 'fc3d' ? GAMES.fc3d.ks.length * ALGO_KEYS.length : GAMES[game].ks.length;
   const have = state.preds.filter((p) => p.game === game && p.issue === issue).length;
   const exists = have >= need;
@@ -1537,10 +1572,11 @@ async function boot(force) {
   await loadPredictions();
   render();
 
-  // 静默记录本期预测
+  // 静默记录本期预测（开奖时间已过的期一律不写，避免事后补票污染统计）
   for (const game of ['fc3d', 'kl8']) {
     const rows = state.draws[game];
     if (!rows.length) continue;
+    if (drawAlreadyPassed(game)) continue;
     const issue = nextIssue(game);
     const need = game === 'fc3d' ? GAMES.fc3d.ks.length * ALGO_KEYS.length : GAMES[game].ks.length;
     const have = state.preds.filter((p) => p.game === game && p.issue === issue).length;

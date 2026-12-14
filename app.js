@@ -194,9 +194,14 @@ function renderHeader() {
 
   const db = $('storeTag');
   if (state.store) {
-    db.textContent = state.store.mode === 'supabase' ? 'Supabase' : '本地 SQLite';
-    db.className = 'tag db';
-    db.title = state.store.mode === 'supabase' ? state.store.url : '未配置 Supabase，数据存本地';
+    const fb = state.store.fellBack;
+    db.textContent = fb
+      ? '本地 SQLite（Supabase 失联）'
+      : (state.store.mode === 'supabase' ? 'Supabase' : '本地 SQLite');
+    db.className = 'tag db' + (fb ? ' warn' : '');
+    db.title = fb
+      ? ('Supabase 连不上，已自动改用本地 predictions.db 保存。原因：' + (state.store.reason || '未知'))
+      : (state.store.mode === 'supabase' ? state.store.url : '未配置 Supabase，数据存本地');
   }
 }
 
@@ -1456,10 +1461,15 @@ function renderHistory() {
   }).join('') : '<tr><td colspan="5" style="color:var(--muted)">还没有已结算的预测</td></tr>';
 
   const pendingAll = mine.filter((p) => !drawMap[p.issue]).length;
+  const fbNote = state.store && state.store.fellBack
+    ? `<br><b style="color:#b4531f">⚠ Supabase 连不上，预测记录目前存在本机 predictions.db 里。</b>`
+      + `换台电脑/手机访问是看不到这些记录的。原因：${(state.store.reason || '未知').slice(0, 80)}`
+    : '';
   $('historyNote').innerHTML =
     `共 <b>${mine.length}</b> 条真实预测记录（${settled.length} 条已结算，${pendingAll} 条待开奖）。` +
     `存储：<b>${state.store ? (state.store.mode === 'supabase' ? 'Supabase' : '本地 SQLite') : '未知'}</b>。` +
-    `每次打开页面会在开奖前自动记录当期预测，开奖后自动结算；只有真正记录过的期数才会出现在这里，不会补造历史。`;
+    `每次打开页面会在开奖前自动记录当期预测，开奖后自动结算；只有真正记录过的期数才会出现在这里，不会补造历史。`
+    + fbNote;
 }
 
 /* ========================= 主渲染 ========================= */

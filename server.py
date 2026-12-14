@@ -291,8 +291,12 @@ def main():
         print("找不到空闲端口")
         return 1
     try:
-        info = store().info()
+        st = store()
+        info = st.info()
         print(f"预测存储：{info['mode']}" + (f"  {info['url']}" if info.get("url") else "  (本地 predictions.db)"))
+        if info.get("fellBack"):
+            print(f"  ⚠ Supabase 连不上，已自动改用本地 SQLite 保存。原因：{info.get('reason')}")
+            print("    （项目可能被删除/暂停；在 Supabase 后台恢复后会自动切回去，无需重启）")
     except Exception as exc:
         print(f"存储初始化失败：{exc}")
     # 云平台会注入 PORT，此时必须监听 0.0.0.0 才能被外部访问

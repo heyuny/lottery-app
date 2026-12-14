@@ -15,6 +15,7 @@ import json
 import os
 import sqlite3
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -97,8 +98,40 @@ class Store:
             self.url = self.url[: -len("/rest/v1")].rstrip("/")
         self.key = (sb.get("key") or "").strip()
         self.mode = "supabase" if (self.url and self.key) else "sqlite"
+        # 降级信息：配置了 Supabase 但连不上时自动改用本地 SQLite，
+        # 否则每次预测都 502，历史记录一条都存不进去。
+        self.fell_back = False
+        self.down_reason = "" if self.mode == "supabase" else "未配置 Supabase"
+        self._last_probe = 0.0
         if self.mode == "sqlite":
             self._init_sqlite()
+
+    # ------------------------------------------------------------ 降级
+    def _degrade(self, exc):
+        """Supabase 不可用 → 改用本地 SQLite，保证预测记录不丢。"""
+        if self.mode != "supabase":
+            return
+        self.mode = "sqlite"
+        self.fell_back = True
+        self.down_reason = str(exc)[:200]
+        self._init_sqlite()
+
+    def _maybe_reprobe(self):
+        """降级后每 5 分钟试一次 Supabase，项目恢复后能自动切回去。"""
+        if not self.fell_back or not self.url or not self.key:
+            return
+        now = time.time()
+        if now - self._last_probe < 300:
+            return
+        self._last_probe = now
+        try:
+            self._sb_request("GET", "predictions?select=id&limit=1", timeout=8)
+        except Exception:
+            return                        # 还是不通，保持本地
+        # 通了：切回 Supabase
+        self.mode = "supabase"
+        self.fell_back = False
+        self.down_reason = ""
 
     # ------------------------------------------------------------ SQLite
     def _init_sqlite(self):
@@ -161,7 +194,7 @@ class Store:
             h.update(extra)
         return h
 
-    def _sb_request(self, method, path, body=None, headers=None):
+    def _sb_request(self, method, path, body=None, headers=None, timeout=25):
         url = f"{self.url}/rest/v1/{path}"
         data = None
         if body is not None:
@@ -169,7 +202,7 @@ class Store:
         req = urllib.request.Request(url, data=data, method=method,
                                      headers=self._sb_headers(headers))
         try:
-            with OPENER.open(req, timeout=25) as r:
+            with OPENER.open(req, timeout=timeout) as r:
                 raw = r.read().decode("utf-8")
                 return json.loads(raw) if raw.strip() else []
         except urllib.error.HTTPError as e:
@@ -200,19 +233,32 @@ class Store:
     def upsert(self, rows):
         if not rows:
             return 0
+        self._maybe_reprobe()
         if self.mode == "supabase":
-            self._sb_upsert(rows)
-        else:
-            self._sqlite_upsert(rows)
+            try:
+                self._sb_upsert(rows)
+                return len(rows)
+            except StoreError as e:
+                # 写不进去就别再报错了，降级到本地保底，记录不能丢
+                self._degrade(e)
+        self._sqlite_upsert(rows)
         return len(rows)
 
     def list(self, game=None):
+        self._maybe_reprobe()
         if self.mode == "supabase":
-            return self._sb_list(game)
+            try:
+                return self._sb_list(game)
+            except StoreError as e:
+                self._degrade(e)
         return self._sqlite_list(game)
 
     def info(self):
-        return {"mode": self.mode, "url": self.url if self.mode == "supabase" else ""}
+        out = {"mode": self.mode, "url": self.url if self.mode == "supabase" else ""}
+        if self.fell_back:
+            out["fellBack"] = True
+            out["reason"] = self.down_reason
+        return out
 
 
 def now_iso():

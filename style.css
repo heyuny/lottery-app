@@ -80,6 +80,7 @@ html, body {
 .tag.cache { background: #fdf3e2; color: var(--amber); }
 .tag.db { background: var(--brand-soft); color: var(--brand); }
 .tag.dberr { background: #fdeeee; color: var(--red); }
+.tag.warn { background: #fdf3e2; color: var(--amber); }
 
 .btn {
   border: 1px solid var(--line); background: #fff; color: var(--ink);
